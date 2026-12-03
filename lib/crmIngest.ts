@@ -1,5 +1,19 @@
 import { sendTelegramOrder } from './telegram';
 import { siteUrl } from './site';
+import type { Catalog } from './types';
+
+// Закупка (дроп) саме заказаного товару: за id рядка прайсу. Один код буває
+// в кількох рядках з різною ціною, і пошук за кодом давав ціну чужого рядка.
+// За кодом — лише запасний варіант.
+export function productDrop(
+  catalog: Pick<Catalog, 'dropById' | 'dropByCode'>,
+  productId: string | null | undefined,
+  code: string,
+): number {
+  const byId = productId ? catalog.dropById?.[productId] : undefined;
+  if (typeof byId === 'number') return byId;
+  return catalog.dropByCode?.[code] ?? 0;
+}
 
 // Абсолютный адрес фото товара для позиции заказа в CRM (как в синке каталога:
 // свои файлы — с домена сайта, внешние — через прокси сайта /api/img).

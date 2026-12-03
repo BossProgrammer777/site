@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPublicCatalog } from '@/lib/cache';
 import { sendTelegramOrder, telegramPhotoUrl } from '@/lib/telegram';
-import { crmImageUrl, forwardOrderToCrm } from '@/lib/crmIngest';
+import { crmImageUrl, forwardOrderToCrm, productDrop } from '@/lib/crmIngest';
 import { appendOrderToSheet } from '@/lib/ordersSheet';
 import { formatUAH } from '@/lib/format';
 import { siteUrl } from '@/lib/site';
@@ -94,7 +94,7 @@ export async function POST(req: NextRequest) {
           size: size || '',
           price: product.price,
           qty,
-          drop: catalog.dropByCode?.[product.code] ?? 0,
+          drop: productDrop(catalog, body.productId, product.code),
         },
       ],
     },

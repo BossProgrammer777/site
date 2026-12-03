@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPublicCatalog } from '@/lib/cache';
 import { sendTelegramOrder, telegramPhotoUrl } from '@/lib/telegram';
-import { crmImageUrl, forwardOrderToCrm } from '@/lib/crmIngest';
+import { crmImageUrl, forwardOrderToCrm, productDrop } from '@/lib/crmIngest';
 import { appendOrderToSheet } from '@/lib/ordersSheet';
 import { formatUAH } from '@/lib/format';
 import { siteUrl } from '@/lib/site';
@@ -67,14 +67,16 @@ export async function POST(req: NextRequest) {
     const qty = Math.max(1, Math.floor(Number(it.qty) || 1));
     const sum = price * qty;
     total += sum;
+    const code = found?.code || it.code;
     return {
       name: found?.name || it.name,
-      code: found?.code || it.code,
+      code,
       size: it.size,
       qty,
       price,
       sum,
       image: found?.image ?? null,
+      drop: productDrop(catalog, it.productId, code),
     };
   });
 
@@ -150,7 +152,7 @@ export async function POST(req: NextRequest) {
         size: l.size,
         price: l.price,
         qty: l.qty,
-        drop: catalog.dropByCode?.[l.code] ?? 0,
+        drop: l.drop,
       })),
     },
     `${phone} · ${lines.length} поз.`,

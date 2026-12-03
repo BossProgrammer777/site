@@ -30,7 +30,8 @@ export async function GET(req: NextRequest) {
       category: section.slug,
       categoryLabel: section.label,
       salePrice: p.finalPrice,
-      drop: drop[p.code] ?? null,
+      // Закупка саме цього рядка прайсу (один код буває в кількох рядках).
+      drop: catalog.dropById?.[p.id] ?? drop[p.code] ?? null,
       image: p.image,
       sizes: p.sizes.map((s) => ({ label: s.label, qty: s.qty })),
     })),
