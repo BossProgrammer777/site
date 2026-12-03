@@ -16,7 +16,7 @@ import manifestJson from '../public/photos/manifest.json';
 import { photoForRow, type PhotoRowIndex } from './photoMatch';
 
 // Манифест фото, сгенерированный при сборке: slug → (номер строки → имя файла).
-const photoManifest = manifestJson as Record<string, Record<string, string>>;
+const photoManifest = manifestJson as unknown as Record<string, Record<string, string>>;
 // И код/назва в каждой строке на момент сборки — чтобы не отдать чужое фото,
 // если строки в прайсе с тех пор сдвинулись (см. lib/photoMatch.ts).
 const photoRows = (manifestJson as unknown as { '#rows'?: Record<string, PhotoRowIndex> })['#rows'];
