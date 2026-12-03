@@ -237,6 +237,50 @@ function folderIdFromCells(cells) {
   }
   return null;
 }
+// ---------------- Код і назва в кожному рядку ------------------------------
+// Фото прив'язані до номера рядка, а сайт читає живу таблицю. Якщо до наступної
+// збірки постачальник вставить/видалить рядки, номери зсунуться — тому кладемо
+// в маніфест ('#rows') ще й код і назву кожного рядка, а сайт звіряє їх
+// (lib/photoMatch.ts). Колонки шукаємо так само, як lib/parse.ts: рядок заголовків —
+// перший (з 8) з «код» і «назва/модель»; текст комірки — як normalizeCell.
+const lc = (s) => (s || '').toLowerCase();
+const isName = (t) => lc(t).includes('назва') || lc(t).includes('модель');
+function cellText(c) {
+  if (!c) return '';
+  const num =
+    typeof c.effectiveValue?.numberValue === 'number'
+      ? c.effectiveValue.numberValue
+      : typeof c.userEnteredValue?.numberValue === 'number'
+        ? c.userEnteredValue.numberValue
+        : null;
+  const text =
+    c.formattedValue ?? c.effectiveValue?.stringValue ?? c.userEnteredValue?.stringValue ?? (num !== null ? String(num) : '');
+  return String(text || '').trim();
+}
+export function rowIndexFromGrid(rowData) {
+  const rows = (rowData || []).map((r) => (r?.values || []).map(cellText));
+  let h = -1;
+  for (let i = 0; i < Math.min(rows.length, 8); i++) {
+    if (rows[i].some((t) => lc(t).includes('код')) && rows[i].some(isName)) {
+      h = i;
+      break;
+    }
+  }
+  if (h === -1) h = 2;
+  const header = rows[h] || [];
+  let code = header.findIndex((t) => lc(t).includes('код'));
+  if (code < 0) code = 1;
+  let name = header.findIndex(isName);
+  if (name < 0) name = 2;
+  const out = {};
+  for (let r = h + 1; r < rows.length; r++) {
+    const c = rows[r][code] || '';
+    const n = rows[r][name] || '';
+    if (c || n) out[r] = [c, n];
+  }
+  return out;
+}
+
 async function fetchAllSheets() {
   const request = (fields) => {
     const params = new URLSearchParams();
@@ -247,10 +291,12 @@ async function fetchAllSheets() {
     return fetch(`https://sheets.googleapis.com/v4/spreadsheets/${SPREADSHEET_ID}?${params}`);
   };
   // Ссылки «на часть текста» лежат в textFormatRuns; при отказе API (400) — старый набор полей.
+  // formattedValue/effectiveValue — для коду й назви рядка (як на сайті).
   let res = await request(
-    'sheets(properties(title),data(rowData(values(hyperlink,userEnteredValue,textFormatRuns(format(link(uri))),userEnteredFormat(textFormat(link(uri)))))))',
+    'sheets(properties(title),data(rowData(values(hyperlink,userEnteredValue,effectiveValue,formattedValue,textFormatRuns(format(link(uri))),userEnteredFormat(textFormat(link(uri)))))))',
   );
-  if (res.status === 400) res = await request('sheets(properties(title),data(rowData(values(hyperlink,userEnteredValue))))');
+  if (res.status === 400)
+    res = await request('sheets(properties(title),data(rowData(values(hyperlink,userEnteredValue,effectiveValue,formattedValue))))');
   if (!res.ok) throw new Error(`Sheets API ${res.status}`);
   return (await res.json()).sheets || [];
 }
@@ -333,15 +379,18 @@ async function main() {
   try {
     const sheetsData = await fetchAllSheets();
     const tasks = [];
+    const rowsIndex = {};
     for (const sh of sheetsData) {
       const slug = slugByTitle.get(sh.properties?.title);
       if (!slug) continue;
+      rowsIndex[slug] = rowIndexFromGrid(sh.data?.[0]?.rowData);
       (sh.data?.[0]?.rowData || []).forEach((row, r) => {
         if (manifest[slug]?.[r]) return; // уже есть встроенное фото
         const fid = folderIdFromCells(row.values);
         if (fid) tasks.push({ slug, r, fid });
       });
     }
+    manifest['#rows'] = rowsIndex;
     console.log(`[extract-images] Drive-фолбэк для ${tasks.length} товарів…`);
     let drive = 0;
     await mapPool(tasks, 12, async (t) => {
@@ -359,4 +408,5 @@ async function main() {
   console.log('[extract-images] манифест записаний.');
 }
 
-main();
+// Тести імпортують rowIndexFromGrid з EXTRACT_IMAGES_NO_RUN=1 — тоді збірку фото не запускаємо.
+if (!process.env.EXTRACT_IMAGES_NO_RUN) main();

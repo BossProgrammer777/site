@@ -13,9 +13,13 @@ import { getApiKey, getAccessToken } from './googleAuth';
 import { normalizeGrid, parseSheet, Cell } from './parse';
 import { Catalog, Product, Section } from './types';
 import manifestJson from '../public/photos/manifest.json';
+import { photoForRow, type PhotoRowIndex } from './photoMatch';
 
 // Манифест фото, сгенерированный при сборке: slug → (номер строки → имя файла).
 const photoManifest = manifestJson as Record<string, Record<string, string>>;
+// И код/назва в каждой строке на момент сборки — чтобы не отдать чужое фото,
+// если строки в прайсе с тех пор сдвинулись (см. lib/photoMatch.ts).
+const photoRows = (manifestJson as unknown as { '#rows'?: Record<string, PhotoRowIndex> })['#rows'];
 
 interface RawSheetResponse {
   sheets?: {
@@ -111,7 +115,7 @@ export async function fetchLiveCatalog(): Promise<Catalog> {
     const sheetPhotos = photoManifest[sheet.slug];
     for (const p of products) {
       if (!p.image && p._row !== undefined && sheetPhotos) {
-        const url = sheetPhotos[String(p._row)];
+        const url = photoForRow(p._row, p.code, p.name, sheetPhotos, photoRows?.[sheet.slug]);
         if (url) p.image = url;
       }
       if (p.code && typeof p._drop === 'number') dropByCode[p.code] = p._drop;
