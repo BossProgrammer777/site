@@ -6,6 +6,7 @@ import type { Product } from '@/lib/types';
 import { useCart, formatUAH } from './cart/CartContext';
 import { FavoriteButton } from './favorites/FavoriteButton';
 import { productImageSrc, PLACEHOLDER } from '@/lib/img';
+import { withoutDuplicatesOf } from '@/lib/imageDedupe';
 import { getAttribution } from '@/lib/attribution';
 import { useLocale, useT } from './LocaleProvider';
 import { useSelectedSize } from './SelectedSizeContext';
@@ -72,8 +73,12 @@ export function ProductDetail({ product, displayName }: { product: Product; disp
         if (cancelled) return;
         if (data.video) setVideoUrl(data.video);
         if (Array.isArray(data.images) && data.images.length > 0) {
+          // Перше фото з папки часто — той самий студійний знімок, що й головне: не дублюємо.
+          const main = baseImages[0];
+          const extra: string[] = main ? await withoutDuplicatesOf(main, data.images) : data.images;
+          if (cancelled) return;
           setImages((prev) => {
-            const merged = [...prev.filter((u) => u !== PLACEHOLDER), ...data.images];
+            const merged = [...prev.filter((u) => u !== PLACEHOLDER), ...extra];
             return Array.from(new Set(merged));
           });
         }
