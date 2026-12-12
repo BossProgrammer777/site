@@ -30,7 +30,11 @@ export function crmImageUrl(image: string | null | undefined): string | null {
 // НЕ глушит ошибки молча: если не настроены env, не совпал токен, CRM вернула
 // не-2xx или сеть упала — шлёт предупреждение в тот же Telegram, чтобы менеджер
 // одразу побачив, що замовлення НЕ потрапило в CRM (і додав вручну).
-export async function forwardOrderToCrm(payload: unknown, context = ''): Promise<void> {
+// Повертає відповідь CRM ({ ok, id, number, created }) або null, якщо не долетіло.
+export async function forwardOrderToCrm(
+  payload: unknown,
+  context = '',
+): Promise<{ ok?: boolean; number?: string; created?: boolean } | null> {
   const url = process.env.CRM_INGEST_URL;
   const token = process.env.CRM_SYNC_TOKEN;
   const ctx = context ? ` (${context})` : '';
@@ -40,7 +44,7 @@ export async function forwardOrderToCrm(payload: unknown, context = ''): Promise
       `⚠️ <b>Замовлення НЕ передано в CRM</b>${ctx}\n` +
         `Причина: на сайті не налаштовано CRM_INGEST_URL / CRM_SYNC_TOKEN.`,
     );
-    return;
+    return null;
   }
 
   try {
@@ -55,9 +59,12 @@ export async function forwardOrderToCrm(payload: unknown, context = ''): Promise
         `⚠️ <b>Замовлення НЕ долетіло в CRM</b>${ctx}\n` +
           `HTTP ${res.status}. ${detail}`,
       );
+      return null;
     }
+    return (await res.json().catch(() => ({ ok: true }))) as { ok?: boolean; number?: string; created?: boolean };
   } catch (e) {
     await alert(`⚠️ <b>Замовлення НЕ долетіло в CRM</b>${ctx}\n${(e as Error).message}`);
+    return null;
   }
 }
 

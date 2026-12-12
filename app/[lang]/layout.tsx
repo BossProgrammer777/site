@@ -5,6 +5,7 @@ import { CartProvider } from '@/components/cart/CartContext';
 import { FavoritesProvider } from '@/components/favorites/FavoritesContext';
 import { Analytics } from '@/components/Analytics';
 import { SourceTracker } from '@/components/SourceTracker';
+import { AbandonedCartWatcher } from '@/components/AbandonedCartWatcher';
 import { ContactWidget } from '@/components/ContactWidget';
 import { DiscountPopup } from '@/components/DiscountPopup';
 import { siteUrl, SITE_NAME, SITE_DESCRIPTION } from '@/lib/site';
@@ -73,6 +74,7 @@ export default function RootLayout({
         </LocaleProvider>
         <Analytics />
         <SourceTracker />
+        <AbandonedCartWatcher />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: jsonLdScript(organizationJsonLd(params.lang as Locale)) }}

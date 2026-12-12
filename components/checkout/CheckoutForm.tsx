@@ -8,6 +8,7 @@ import { localizeProductName } from '@/lib/productL10n';
 import { trackPurchase } from '@/lib/gtag';
 import { findPromo, promoDiscount } from '@/lib/promo';
 import { getAttribution } from '@/lib/attribution';
+import { saveDraft, draftInfo, markSubmitting, clearDraft } from '@/lib/abandonedCart';
 
 interface City {
   ref: string;
@@ -94,6 +95,21 @@ export function CheckoutForm() {
     return () => clearTimeout(debounce.current);
   }, [cityQuery, manual, citySelected]);
 
+  // Брошений кошик: щойно є повний телефон і товари — тримаємо чернетку; якщо
+  // клієнт піде з сайту, не оформивши, її відправить AbandonedCartWatcher.
+  useEffect(() => {
+    saveDraft({
+      name,
+      phone,
+      city: cityQuery,
+      warehouse,
+      payment: paymentLabel,
+      promo: appliedPromo,
+      comment,
+      items: items.map((i) => ({ productId: i.productId, name: i.name, code: i.code, size: i.size, price: i.price, qty: i.qty })),
+    });
+  }, [name, phone, cityQuery, warehouse, paymentLabel, appliedPromo, comment, items]);
+
   const pickCity = async (c: City) => {
     setCityQuery(c.name);
     setCityRef(c.ref);
@@ -124,6 +140,8 @@ export function CheckoutForm() {
       return;
     }
     setSubmitting(true);
+    // Поки замовлення відправляється, чернетку як брошений кошик не шлемо.
+    markSubmitting(true);
     try {
       const res = await fetch('/api/order', {
         method: 'POST',
@@ -135,6 +153,7 @@ export function CheckoutForm() {
           comment,
           promo: appliedPromo || undefined,
           ...getAttribution(),
+          ...draftInfo(),
           items: items.map((i) => ({
             productId: i.productId,
             name: i.name,
@@ -158,9 +177,11 @@ export function CheckoutForm() {
           quantity: i.qty,
         })),
       });
+      clearDraft();
       clear();
       setDone(true);
     } catch (err) {
+      markSubmitting(false);
       setError((err as Error).message);
     } finally {
       setSubmitting(false);

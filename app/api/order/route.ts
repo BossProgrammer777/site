@@ -26,6 +26,8 @@ interface OrderBody {
   items?: OrderItem[];
   src?: string;
   srcDetail?: string;
+  draftId?: string; // id чернетки оформлення (брошений кошик)
+  wasAbandoned?: boolean; // ця чернетка вже приходила як брошений кошик
 }
 
 const esc = (s: string) =>
@@ -109,7 +111,8 @@ export async function POST(req: NextRequest) {
     `📦 <b>Відділення НП:</b> ${esc(warehouse)}\n` +
     `🌐 <b>Джерело:</b> ${esc((body.src || '').trim() || 'Пряме')}` +
     (payment ? `\n💳 <b>Оплата:</b> ${esc(payment)}` : '') +
-    (body.comment?.trim() ? `\n📝 <b>Коментар:</b> ${esc(body.comment.trim())}` : '');
+    (body.comment?.trim() ? `\n📝 <b>Коментар:</b> ${esc(body.comment.trim())}` : '') +
+    (body.wasAbandoned ? `\n\nℹ️ Раніше приходив як брошений кошик — клієнт оформив сам, щодо кошика дзвонити не треба.` : '');
 
   // Дублируем в Google-таблицу (если настроено) — не блокируя основной ответ.
   const itemsSummary = lines
@@ -142,6 +145,8 @@ export async function POST(req: NextRequest) {
       refDetail: body.srcDetail || '',
       paymentMethod: /передопла|предопла/i.test(payment || '') ? 'BANK_TRANSFER' : 'COD',
       comment: body.comment?.trim() || '',
+      // Чернетка оформлення: CRM прибере брошений кошик цього клієнта, якщо він уже прийшов.
+      draftId: typeof body.draftId === 'string' ? body.draftId.slice(0, 64) : undefined,
       // Знижка за промокодом (на все замовлення) — щоб у CRM сума збігалась із сайтом.
       promo: discount > 0 && promo ? promo.code : '',
       discount,
