@@ -5,27 +5,66 @@
 // а не ссылкой — так Telegram не зависит от доступности нашего домена, а мы
 // проверяем, что скачали именно изображение, а не HTML-заглушку.
 
+// Адрес API можно переопределить (локальные тесты с подставным сервером Telegram).
 const API = (method: string) =>
-  `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`;
+  `${process.env.TELEGRAM_API_URL || 'https://api.telegram.org'}/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`;
 
 interface Pic {
   data: ArrayBuffer;
   type: string;
 }
 
-/** Скачивает картинку сервером. Возвращает null, если это не изображение. */
+/** Скачивает картинку сервером (таймаут + 1 повтор). null — не вышло; причина — в логах Vercel. */
 async function fetchImage(url: string): Promise<Pic | null> {
-  try {
-    const res = await fetch(url, { redirect: 'follow' });
-    if (!res.ok) return null;
-    const type = res.headers.get('content-type') || '';
-    if (!type.startsWith('image/')) return null; // HTML/заглушка — пропускаем
-    const data = await res.arrayBuffer();
-    if (data.byteLength < 100) return null;
-    return { data, type };
-  } catch {
-    return null;
+  let reason = '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10_000) });
+      const type = res.headers.get('content-type') || '';
+      if (!res.ok) reason = `HTTP ${res.status}`;
+      else if (!type.startsWith('image/')) reason = `не картинка (${type || 'без типу'})`; // HTML/заглушка
+      else {
+        const data = await res.arrayBuffer();
+        if (data.byteLength >= 100) return { data, type };
+        reason = `порожній файл (${data.byteLength} Б)`;
+      }
+    } catch (e) {
+      reason = (e as Error).message;
+    }
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 700));
   }
+  console.error(`[telegram] фото не скачалось: ${url} — ${reason}`);
+  return null;
+}
+
+async function telegramError(res: Response): Promise<string> {
+  return `${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`;
+}
+
+/** Запасной путь: Telegram сам скачивает фото по ссылке (наш домен / Google). */
+async function sendPhotosByUrl(chat: string, urls: string[], caption?: string): Promise<boolean> {
+  try {
+    const res =
+      urls.length === 1
+        ? await fetch(API('sendPhoto'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: chat, photo: urls[0], ...(caption ? { caption, parse_mode: 'HTML' } : {}) }),
+          })
+        : await fetch(API('sendMediaGroup'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: chat,
+              media: urls.map((u, i) => ({ type: 'photo', media: u, ...(i === 0 && caption ? { caption, parse_mode: 'HTML' } : {}) })),
+            }),
+          });
+    if (res.ok) return true;
+    console.error(`[telegram] фото за посиланням не прийняте: ${await telegramError(res)}`);
+  } catch (e) {
+    console.error(`[telegram] фото за посиланням: ${(e as Error).message}`);
+  }
+  return false;
 }
 
 function ext(type: string): string {
@@ -52,9 +91,8 @@ export async function sendTelegramOrder(
   }
 
   // Скачиваем картинки сервером (до 10).
-  const pics = (
-    await Promise.all(photoUrls.filter(Boolean).slice(0, 10).map(fetchImage))
-  ).filter((p): p is Pic => !!p);
+  const urls = photoUrls.filter(Boolean).slice(0, 10);
+  const pics = (await Promise.all(urls.map(fetchImage))).filter((p): p is Pic => !!p);
 
   const captionFits = text.length <= 1024;
 
@@ -68,6 +106,7 @@ export async function sendTelegramOrder(
         fd.append('photo', new Blob([pics[0].data], { type: pics[0].type }), `photo.${ext(pics[0].type)}`);
         const res = await fetch(API('sendPhoto'), { method: 'POST', body: fd });
         if (res.ok) return { sent: true };
+        console.error(`[telegram] sendPhoto (файл) не прийнято: ${await telegramError(res)}`);
       } else {
         const fd = new FormData();
         fd.append('chat_id', chat);
@@ -82,11 +121,16 @@ export async function sendTelegramOrder(
         );
         const res = await fetch(API('sendMediaGroup'), { method: 'POST', body: fd });
         if (res.ok) return { sent: true };
+        console.error(`[telegram] sendMediaGroup (файли) не прийнято: ${await telegramError(res)}`);
       }
-    } catch {
-      /* падаем на текст ниже */
+    } catch (e) {
+      console.error(`[telegram] фото файлом: ${(e as Error).message}`);
     }
   }
+
+  // Фото не скачалось сервером или Telegram не принял файл — пусть Telegram сам
+  // возьмёт фото по ссылке (адреса публичные). Только если и это не вышло — текстом.
+  if (urls.length && captionFits && (await sendPhotosByUrl(chat, urls, text))) return { sent: true };
 
   // Фолбэк: текст сообщением.
   const res = await fetch(API('sendMessage'), {
@@ -97,18 +141,30 @@ export async function sendTelegramOrder(
   if (!res.ok) throw new Error(`Telegram ${res.status}: ${(await res.text()).slice(0, 200)}`);
 
   // Длинный заказ (подпись не влезла), но фото есть — отдельным альбомом.
-  if (pics.length && !captionFits) {
-    try {
-      const fd = new FormData();
-      fd.append('chat_id', chat);
-      fd.append('media', JSON.stringify(pics.map((p, i) => ({ type: 'photo', media: `attach://p${i}` }))));
-      pics.forEach((p, i) =>
-        fd.append(`p${i}`, new Blob([p.data], { type: p.type }), `p${i}.${ext(p.type)}`),
-      );
-      await fetch(API('sendMediaGroup'), { method: 'POST', body: fd });
-    } catch {
-      /* фото не критичны */
+  if (urls.length && !captionFits) {
+    let ok = false;
+    if (pics.length) {
+      try {
+        // Альбом (sendMediaGroup) — только из 2+ фото; одно фото — sendPhoto.
+        const fd = new FormData();
+        fd.append('chat_id', chat);
+        if (pics.length === 1) {
+          fd.append('photo', new Blob([pics[0].data], { type: pics[0].type }), `photo.${ext(pics[0].type)}`);
+        } else {
+          fd.append('media', JSON.stringify(pics.map((p, i) => ({ type: 'photo', media: `attach://p${i}` }))));
+          pics.forEach((p, i) =>
+            fd.append(`p${i}`, new Blob([p.data], { type: p.type }), `p${i}.${ext(p.type)}`),
+          );
+        }
+        const r = await fetch(API(pics.length === 1 ? 'sendPhoto' : 'sendMediaGroup'), { method: 'POST', body: fd });
+        ok = r.ok;
+        if (!ok) console.error(`[telegram] альбом (файли) не прийнято: ${await telegramError(r)}`);
+      } catch (e) {
+        console.error(`[telegram] альбом файлами: ${(e as Error).message}`);
+      }
     }
+    // sendMediaGroup требует 2+ фото; одно — sendPhoto (это делает sendPhotosByUrl).
+    if (!ok) await sendPhotosByUrl(chat, urls);
   }
   return { sent: true };
 }
