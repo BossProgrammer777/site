@@ -73,28 +73,9 @@ export function catalogHealth(c: Catalog): HealthIssue[] {
     }
   }
 
-  // Одинаковый код у разных товаров ВНУТРИ одного листа — ошибка прайса (ломает
-  // редирект со старых адресов и заказы в CRM). Одинаковый код в разных листах
-  // (дорослі й дитячі бутси — одна модель) — норма для цього постачальника.
-  const dups: string[] = [];
-  for (const s of c.sections) {
-    const byCode = new Map<string, string[]>();
-    for (const p of s.products) {
-      const code = (p.code || '').trim();
-      if (!code) continue;
-      byCode.set(code, [...(byCode.get(code) || []), p.name]);
-    }
-    for (const [code, names] of byCode)
-      if (names.length > 1) dups.push(`${code}: ${names.join(' / ')} (${s.label})`);
-  }
-  if (dups.length) {
-    out.push({
-      key: `dup:${dups.map((d) => d.split(':')[0]).sort().join(',')}`,
-      level: 'warn',
-      text: `🟠 <b>Однаковий код у різних товарів одного листа: ${dups.length}</b>\n` + examples(dups),
-      full: { title: `Однаковий код у різних товарів одного листа: ${dups.length}`, lines: dups },
-    });
-  }
+  // Одинаковый код у разных товаров (в том числе в одном листе: дорослі й дитячі
+  // термо-кофти) — норма для этого поставщика, не сообщаем: id и адреса товаров
+  // сайт делает уникальными (lib/uniqueKeys.ts), закупка и фото — по строке.
 
   // Товары без кода: их адрес зависит только от названия.
   const noCode = c.sections.flatMap((s) => s.products.filter((p) => !(p.code || '').trim()).map((p) => `${p.name} (${s.label})`));
@@ -144,15 +125,34 @@ export function catalogDiff(prev: Catalog | null, next: Catalog): HealthIssue[] 
   }
 
   // Переименования (по всем разделам): тот же код, другое название → другой адрес.
+  // В одном листе один код бывает у нескольких товаров (дорослі й дитячі термо-кофти
+  // 1401) — поэтому сравниваем НАБОРЫ названий по коду: «переименован» лишь тот,
+  // чьего названия раньше не было, в пару к названию, которое исчезло. Иначе
+  // взрослая кофта при каждом чтении прайса «переименовывалась» в детскую (спам).
   const renamed: { code: string; text: string }[] = [];
+  const namesByCode = (products: Product[]) => {
+    const m = new Map<string, Product[]>();
+    for (const p of products) {
+      const code = (p.code || '').trim();
+      if (code) m.set(code, [...(m.get(code) || []), p]);
+    }
+    return m;
+  };
   for (const s of next.sections) {
     const before = prevSec.get(s.slug);
     if (!before) continue;
-    const oldByCode = new Map(before.products.filter((p) => p.code).map((p) => [p.code.trim(), p]));
-    for (const p of s.products) {
-      const old = p.code ? oldByCode.get(p.code.trim()) : undefined;
-      if (old && old.slug !== p.slug && old.name !== p.name)
-        renamed.push({ code: p.code.trim(), text: `${p.code.trim()}: «${old.name}» → «${p.name}» (${s.label})` });
+    const oldGroups = namesByCode(before.products);
+    for (const [code, nowList] of namesByCode(s.products)) {
+      const wasList = oldGroups.get(code);
+      if (!wasList) continue; // новый товар, не переименование
+      const wasNames = new Set(wasList.map((p) => p.name));
+      const nowNames = new Set(nowList.map((p) => p.name));
+      const gone = wasList.filter((p) => !nowNames.has(p.name));
+      const added = nowList.filter((p) => !wasNames.has(p.name));
+      for (let i = 0; i < Math.min(gone.length, added.length); i++) {
+        if (gone[i].slug === added[i].slug) continue; // адрес не изменился
+        renamed.push({ code, text: `${code}: «${gone[i].name}» → «${added[i].name}» (${s.label})` });
+      }
     }
   }
   if (renamed.length) {

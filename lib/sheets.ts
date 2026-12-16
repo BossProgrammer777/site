@@ -14,6 +14,7 @@ import { normalizeGrid, parseSheet, Cell } from './parse';
 import { Catalog, Product, Section } from './types';
 import manifestJson from '../public/photos/manifest.json';
 import { photoForRow, type PhotoRowIndex } from './photoMatch';
+import { ensureUniqueKeys } from './uniqueKeys';
 
 // Манифест фото, сгенерированный при сборке: slug → (номер строки → имя файла).
 const photoManifest = manifestJson as unknown as Record<string, Record<string, string>>;
@@ -94,17 +95,9 @@ export async function fetchLiveCatalog(): Promise<Catalog> {
     return { sheet, products: parseSheet(sheet, grid) };
   });
 
-  // Гарантируем уникальность slug (для читаемых URL) по всему каталогу.
-  const seenSlugs = new Set<string>();
-  for (const { products } of parsed) {
-    for (const p of products) {
-      let s = p.slug;
-      let n = 2;
-      while (seenSlugs.has(s)) s = `${p.slug}-${n++}`;
-      seenSlugs.add(s);
-      p.slug = s;
-    }
-  }
+  // Гарантируем уникальность slug (для читаемых URL) и id (заказы, корзина,
+  // закупка) по всему каталогу — см. lib/uniqueKeys.ts.
+  ensureUniqueKeys(parsed.flatMap(({ products }) => products));
 
   // Подставляем фото из манифеста (сгенерирован при сборке из папок Drive).
   // Значение манифеста — уже готовый URL картинки. Собираем дроп-цены в приватную
