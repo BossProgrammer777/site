@@ -107,16 +107,34 @@ async function loadFresh(): Promise<Catalog> {
     return mergeCrmProducts(getDemoCatalog());
   }
   try {
-    const live = await fetchLiveCatalog();
+    const live = await fetchLiveWithRetry();
     return await mergeCrmProducts(live);
   } catch (err) {
     console.error('[bootsbaza] live fetch failed:', (err as Error).message);
-    void alertCatalogFetchFailed((err as Error).message).catch(() => {});
     // Если раньше были живые данные — лучше отдать их, чем сломаться.
+    const hasCopy = cache?.source === 'live';
+    void alertCatalogFetchFailed((err as Error).message, hasCopy).catch(() => {});
     if (cache) return cache;
     return mergeCrmProducts(getDemoCatalog());
   }
 }
+
+// Сбой сети при чтении Google («fetch failed», обрыв соединения) обычно разовый:
+// пробуем ещё раз через 2 с и только потом считаем, что прайс не прочитался.
+async function fetchLiveWithRetry(): Promise<Catalog> {
+  try {
+    return await fetchLiveCatalog();
+  } catch (err) {
+    console.warn('[bootsbaza] live fetch failed, retry in 2s:', (err as Error).message);
+    await new Promise((r) => setTimeout(r, 2000));
+    return fetchLiveCatalog();
+  }
+}
+
+// Если сайт из-за сбоя показывает демо-товары (ключ Google есть, а свежей копии
+// не было), пробуем прочитать прайс снова уже через 30 с, а не через 5 минут.
+const DEMO_RETRY_SECONDS = 30;
+let lastDemoRetry = 0; // не чаще раза в DEMO_RETRY_SECONDS, даже если Google довго недоступен
 
 function refresh(): Promise<Catalog> {
   if (inflight) return inflight;
@@ -156,6 +174,14 @@ export async function getCatalog(): Promise<Catalog> {
   if (!cache) return refresh();
 
   const ageSec = (now - cache.fetchedAt) / 1000;
+  if (cache.source === 'demo' && hasAnyCredential()) {
+    // Демо из-за сбоя — пробуем живой прайс снова (в фоне), но не чаще раза в 30 с.
+    if (now - lastDemoRetry >= DEMO_RETRY_SECONDS * 1000) {
+      lastDemoRetry = now;
+      refresh().catch(() => {});
+    }
+    return cache;
+  }
   if (ageSec < CACHE_TTL_SECONDS) return cache; // свежий
   if (ageSec < CACHE_HARD_TTL_SECONDS) {
     refresh().catch(() => {}); // stale-while-revalidate

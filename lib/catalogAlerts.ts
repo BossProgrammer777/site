@@ -49,9 +49,14 @@ export async function alertCatalogChanges(prev: Catalog | null, next: Catalog): 
 }
 
 /** Не удалось прочитать прайс (сайт работает на старой копии). */
-export async function alertCatalogFetchFailed(message: string): Promise<void> {
+export async function alertCatalogFetchFailed(message: string, hasCopy = true): Promise<void> {
+  // «fetch failed» / обрыв — сбой связи з Google (не помилка в таблиці); сайт уже
+  // зробив повторну спробу і спробує знову сам.
+  const state = hasCopy
+    ? 'Сайт працює на останній збереженій копії прайсу (клієнти бачать товари), повторить спробу сам за кілька хвилин.'
+    : 'Сайт тимчасово показує демо-товари — повторна спроба автоматично за 30 секунд.';
   const toSend = fresh(
-    [{ key: 'fetch-failed', level: 'critical', text: `🔴 <b>Не вдалося прочитати прайс</b>\nСайт працює на останній збереженій копії.\nПомилка: ${message.slice(0, 300).replace(/</g, '&lt;')}` }],
+    [{ key: 'fetch-failed', level: 'critical', text: `🔴 <b>Не вдалося прочитати прайс</b> (дві спроби поспіль)\n${state}\nПомилка: ${message.slice(0, 300).replace(/</g, '&lt;')}\nЯкщо повідомлення повторюється — перевірте доступ до Google Таблиці.` }],
     6 * 60 * 60 * 1000,
   );
   if (toSend.length) await sendTelegramText(healthMessage('⚠️ Проблема з прайсом', toSend));
