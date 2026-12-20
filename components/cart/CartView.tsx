@@ -1,6 +1,7 @@
 'use client';
 
 import { useCart, formatUAH } from './CartContext';
+import { PriceChangeNotice } from './PriceChangeNotice';
 import { LocaleLink } from '../LocaleLink';
 import { useLocale, useT } from '../LocaleProvider';
 import { localizeProductName } from '@/lib/productL10n';
@@ -34,6 +35,7 @@ export function CartView() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+      <PriceChangeNotice className="lg:col-span-2" />
       <ul className="space-y-3">
         {items.map((it) => (
           <li

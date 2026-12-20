@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useCart, formatUAH } from '../cart/CartContext';
+import { PriceChangeNotice } from '../cart/PriceChangeNotice';
 import { LocaleLink } from '../LocaleLink';
 import { useLocale, useT } from '../LocaleProvider';
 import { localizeProductName } from '@/lib/productL10n';
@@ -224,6 +225,7 @@ export function CheckoutForm() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+      <PriceChangeNotice className="lg:col-span-2" />
       <form onSubmit={submit} className="space-y-4">
         <Field label={t.checkout.name}>
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} placeholder={t.checkout.namePh} />
