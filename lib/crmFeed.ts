@@ -64,9 +64,20 @@ export interface CrmFeed {
 }
 
 /** Товари з CRM і ручні ціни — одним запитом. Будь-який збій → порожньо (сайт працює як зазвичай). */
+/** Адрес фида CRM: CRM_FEED_URL, иначе — тот же сервер CRM, куда сайт шлёт заказы (CRM_INGEST_URL). */
+function crmFeedUrl(): string | null {
+  if (process.env.CRM_FEED_URL) return process.env.CRM_FEED_URL;
+  try {
+    const ingest = process.env.CRM_INGEST_URL;
+    return ingest ? new URL('/api/site-feed', ingest).toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchCrmFeed(): Promise<CrmFeed> {
   const empty: CrmFeed = { products: [], priceOverrides: [] };
-  const url = process.env.CRM_FEED_URL;
+  const url = crmFeedUrl();
   const token = process.env.CRM_SYNC_TOKEN;
   if (!url || !token) return empty; // фид не настроен — тихо пропускаем
   try {
