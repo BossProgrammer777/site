@@ -16,6 +16,21 @@ import { applyPriceOverrides } from './priceOverrides';
 import { Catalog } from './types';
 import { indexNowSubmit, bothLocales } from './indexnow';
 import { alertCatalogChanges, alertCatalogFetchFailed } from './catalogAlerts';
+import { waitUntil } from '@vercel/functions';
+
+// Фонова робота (оновлення прайсу, повідомлення в Telegram, IndexNow).
+// На Vercel сервер «заморожується» одразу після відповіді, і незавершене
+// оновлення зависало: сторінка товару могла показувати стару ціну до години
+// (а обірваний запит до Google давав «fetch failed»). waitUntil тримає сервер,
+// доки задача не завершиться. Поза запитом (збірка, таймер) — просто без очікування.
+function inBackground(task: Promise<unknown>): void {
+  const safe = task.catch(() => {});
+  try {
+    waitUntil(safe);
+  } catch {
+    /* не на Vercel / поза запитом */
+  }
+}
 
 // Сообщаем Bing (IndexNow) о товарах, которые появились, исчезли или сменили
 // наличие с прошлого обновления прайса. Только live→live (не демо, не первый
@@ -47,7 +62,7 @@ function notifyCatalogChanges(prev: Catalog | null, next: Catalog): void {
     return;
   }
   const paths = changed.flatMap((slug) => bothLocales(`/product/${encodeURIComponent(slug)}`));
-  void indexNowSubmit(paths, `каталог: ${changed.length} товар(ов) изменилось`);
+  inBackground(indexNowSubmit(paths, `каталог: ${changed.length} товар(ов) изменилось`));
 }
 
 // Правило ВИТРИНЫ: размер доступен только при остатке ≥ MIN_SITE_QTY (по умолч. 2).
@@ -117,7 +132,7 @@ async function loadFresh(): Promise<Catalog> {
     console.error('[bootsbaza] live fetch failed:', (err as Error).message);
     // Если раньше были живые данные — лучше отдать их, чем сломаться.
     const hasCopy = cache?.source === 'live';
-    void alertCatalogFetchFailed((err as Error).message, hasCopy).catch(() => {});
+    inBackground(alertCatalogFetchFailed((err as Error).message, hasCopy));
     if (cache) return cache;
     return mergeCrmProducts(getDemoCatalog());
   }
@@ -151,7 +166,7 @@ function refresh(): Promise<Catalog> {
         /* IndexNow не должен влиять на каталог */
       }
       // Telegram: новые проблемы прайса (бренды, переименования, дубли кодов…).
-      void alertCatalogChanges(prev, data).catch(() => {});
+      inBackground(alertCatalogChanges(prev, data));
       cache = data;
       return data;
     })
@@ -182,13 +197,13 @@ export async function getCatalog(): Promise<Catalog> {
     // Демо из-за сбоя — пробуем живой прайс снова (в фоне), но не чаще раза в 30 с.
     if (now - lastDemoRetry >= DEMO_RETRY_SECONDS * 1000) {
       lastDemoRetry = now;
-      refresh().catch(() => {});
+      inBackground(refresh());
     }
     return cache;
   }
   if (ageSec < CACHE_TTL_SECONDS) return cache; // свежий
   if (ageSec < CACHE_HARD_TTL_SECONDS) {
-    refresh().catch(() => {}); // stale-while-revalidate
+    inBackground(refresh()); // stale-while-revalidate (сервер дочекається оновлення)
     return cache;
   }
   return refresh(); // протух — ждём обновления
