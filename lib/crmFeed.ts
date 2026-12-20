@@ -51,11 +51,24 @@ function toProduct(it: CrmFeedItem): Product {
   };
 }
 
-export async function fetchCrmProducts(): Promise<CrmProduct[]> {
+/** Ручна ціна з CRM для рядка прайсу: код + назва (дорослі/дитячі з одним кодом). */
+export interface CrmPriceOverride {
+  code: string;
+  name: string;
+  price: number;
+}
+
+export interface CrmFeed {
+  products: CrmProduct[];
+  priceOverrides: CrmPriceOverride[];
+}
+
+/** Товари з CRM і ручні ціни — одним запитом. Будь-який збій → порожньо (сайт працює як зазвичай). */
+export async function fetchCrmFeed(): Promise<CrmFeed> {
+  const empty: CrmFeed = { products: [], priceOverrides: [] };
   const url = process.env.CRM_FEED_URL;
   const token = process.env.CRM_SYNC_TOKEN;
-  if (!url || !token) return []; // фид не настроен — тихо пропускаем
-
+  if (!url || !token) return empty; // фид не настроен — тихо пропускаем
   try {
     const res = await fetch(url, {
       headers: { 'x-crm-token': token },
@@ -63,14 +76,26 @@ export async function fetchCrmProducts(): Promise<CrmProduct[]> {
       // не даём фиду подвесить сборку каталога
       signal: AbortSignal.timeout(8000),
     });
-    if (!res.ok) return [];
+    if (!res.ok) return empty;
     const data = await res.json();
-    if (!data?.ok || !Array.isArray(data.products)) return [];
-    return (data.products as CrmFeedItem[])
-      .filter((it) => it && it.code && it.section && it.finalPrice > 0)
-      .map((it) => ({ section: it.section, product: toProduct(it) }))
-      .filter((x) => x.product.anyInStock);
+    if (!data?.ok) return empty;
+    const products = Array.isArray(data.products)
+      ? (data.products as CrmFeedItem[])
+          .filter((it) => it && it.code && it.section && it.finalPrice > 0)
+          .map((it) => ({ section: it.section, product: toProduct(it) }))
+          .filter((x) => x.product.anyInStock)
+      : [];
+    const priceOverrides = Array.isArray(data.priceOverrides)
+      ? (data.priceOverrides as CrmPriceOverride[]).filter(
+          (o) => o && typeof o.code === 'string' && o.code.trim() && Number.isFinite(o.price) && o.price > 0,
+        )
+      : [];
+    return { products, priceOverrides };
   } catch {
-    return [];
+    return empty;
   }
+}
+
+export async function fetchCrmProducts(): Promise<CrmProduct[]> {
+  return (await fetchCrmFeed()).products;
 }

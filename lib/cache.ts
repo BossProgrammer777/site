@@ -11,7 +11,8 @@ import { CACHE_TTL_SECONDS, CACHE_HARD_TTL_SECONDS, MIN_SITE_QTY } from './confi
 import { hasAnyCredential } from './googleAuth';
 import { fetchLiveCatalog } from './sheets';
 import { getDemoCatalog } from './demoData';
-import { fetchCrmProducts } from './crmFeed';
+import { fetchCrmFeed } from './crmFeed';
+import { applyPriceOverrides } from './priceOverrides';
 import { Catalog } from './types';
 import { indexNowSubmit, bothLocales } from './indexnow';
 import { alertCatalogChanges, alertCatalogFetchFailed } from './catalogAlerts';
@@ -68,11 +69,14 @@ function withMinStock(catalog: Catalog): Catalog {
   return { ...catalog, sections };
 }
 
-// Подмешивает товары из CRM (помеченные «выгрузить на сайт») в разделы каталога.
+// Подмешивает товары из CRM (помеченные «выгрузить на сайт») в разделы каталога
+// и применяет ручные цены из CRM к товарам прайса (lib/priceOverrides.ts).
 // Slug каждого CRM-товара делаем уникальным относительно уже собранных.
 async function mergeCrmProducts(catalog: Catalog): Promise<Catalog> {
   try {
-    const crm = await fetchCrmProducts();
+    const { products: crm, priceOverrides } = await fetchCrmFeed();
+    // Ручні ціни — лише до живого прайсу (у демо-товарів інші коди).
+    if (catalog.source === 'live') applyPriceOverrides(catalog, priceOverrides);
     if (!crm.length) return catalog;
 
     const seen = new Set<string>();
